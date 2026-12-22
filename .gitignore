@@ -1,0 +1,20 @@
+# Archives & game binaries (never commit EFT or third-party mod binaries)
+*.zip
+*.7z
+*.rar
+*.dll
+*.exe
+*.bundle
+*.assets
+
+# Logs & runtime state
+*.log
+EscapeFromTarkov_Data/
+SPT_Runtime/
+BepInEx/
+profiles/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
