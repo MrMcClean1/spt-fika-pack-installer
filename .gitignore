@@ -18,3 +18,7 @@ profiles/
 .DS_Store
 Thumbs.db
 .vscode/
+
+bin/
+obj/
+

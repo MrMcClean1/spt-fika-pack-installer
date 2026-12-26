@@ -174,7 +174,8 @@ $sharedClientBins = @(
     "BepInEx\plugins\MoreCheckmarks\MoreCheckmarks.dll",
     "BepInEx\plugins\Windstille.dll",
     "BepInEx\plugins\QuietLevelUp.dll",
-    "BepInEx\plugins\HideoutInitFix.dll"
+    "BepInEx\plugins\HideoutInitFix.dll",
+    "BepInEx\plugins\PackQualityOfLife\PackQualityOfLife.dll"
 )
 $localHashes = @{}
 foreach ($rel in $sharedClientBins) {
@@ -189,6 +190,7 @@ if (-not $SkipRemote -and (Test-Path -LiteralPath $SshKey)) {
     Write-Host "`n[6/6] Dedicated-Host ($RemoteHost) Server, Sync, Junction & Live Health Invariants" -ForegroundColor Yellow
     $remoteBins = @(
         "SPT_Runtime\user\mods\PackTweaks\PackTweaks.dll",
+        "BepInEx\plugins\PackQualityOfLife\PackQualityOfLife.dll",
         "BepInEx\plugins\BackdoorBanditClient\BackdoorBanditAnyGun.dll",
         "BepInEx\plugins\ThatsLit\ThatsLit.Core.dll",
         "BepInEx\plugins\ThatsLit\ThatsLit.Sync.dll"

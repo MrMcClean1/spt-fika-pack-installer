@@ -76,7 +76,16 @@ Automated installer, config pack, and dedicated **[Project Fika](https://github.
 
 ## Quick Start
 
-### 1. Install Client Packs (Main Gaming PC)
+### One-Click Easy Installer (Recommended)
+- **1-Line Web Installer (PowerShell):**
+  ```powershell
+  irm https://raw.githubusercontent.com/MrMcClean1/spt-fika-pack-installer/main/scripts/Web-Install.ps1 | iex
+  ```
+- **Double-Click Installer:** Download/clone this repo and double-click **[`Install-SPT-4.1.7.bat`](Install-SPT-4.1.7.bat)** to pick Desktop, VR (`SPT-VR 2.0.1`), Both, Dedicated Fika-Headless Server, or Re-Apply Configs.
+
+> Looking for **SPT 5.0.0 (EFT 1.3.5.1)**? See **[spt-5-fika-pack-installer](https://github.com/MrMcClean1/spt-5-fika-pack-installer)** (SPT-PC 5.0) and **[spt-5-arcade-pack-installer](https://github.com/MrMcClean1/spt-5-arcade-pack-installer)** (SPT-Arcade 5.0).
+
+### 1. Install Client Packs (Main Gaming PC — CLI)
 
 Install **both** Desktop and VR packs + apply curated configs:
 

@@ -1,11 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using HarmonyLib;
 using SPTarkov.Common.Models.Logging;
 using SPTarkov.DI.Annotations;
 using SPTarkov.Server.Core.DI;
+using SPTarkov.Server.Core.Helpers.Ragfair;
 using SPTarkov.Server.Core.Models.Common;
 using SPTarkov.Server.Core.Models.Eft.Common;
 using SPTarkov.Server.Core.Models.Eft.Common.Tables;
@@ -14,17 +19,19 @@ using SPTarkov.Server.Core.Models.Enums;
 using SPTarkov.Server.Core.Models.Spt.Config;
 using SPTarkov.Server.Core.Models.Spt.Mod;
 using SPTarkov.Server.Core.Models.Spt.Tables;
+using SPTarkov.Server.Core.Models.Utils;
 using SPTarkov.Server.Core.Servers;
+using SPTarkov.Server.Core.Utils;
 
 namespace PackTweaks;
 
 public record ModMetadata : IModMetadata
 {
     public string ModGuid { get; init; } = "com.mrmcclean.packtweaks";
-    public string Name { get; init; } = "PackTweaks (No Scav Karma Loss, No Frostbite, No FiR, Lv1 Flea, No Weight Limits, 3x Skills + No Fatigue, 3x XP, 1x Food/Water Decay, 3x Hideout, 1-2h Insurance, +15m Raids, All Outfits Unlocked)";
+    public string Name { get; init; } = "PackTweaks (No Scav Karma Loss, No Frostbite, No FiR, Lv1 Flea, No Weight Limits, 3x Skills + No Fatigue, 3x XP, 1x Food/Water Decay, 3x Hideout, 1-2h Insurance, +15m Raids, All Outfits Unlocked, Toggleable Perfect 100% Repair)";
     public string Author { get; init; } = "MrMcClean1";
     public List<string>? Contributors { get; init; }
-    public SemanticVersioning.Version Version { get; init; } = new(1, 9, 0);
+    public SemanticVersioning.Version Version { get; init; } = new(1, 10, 0);
     public SemanticVersioning.Range SptVersion { get; init; } = new("~4.1.0");
     public bool HasPrepatcher { get; init; } = false;
     public List<string>? Incompatibilities { get; init; }
@@ -33,6 +40,117 @@ public record ModMetadata : IModMetadata
     public bool? IsBundleMod { get; init; } = false;
     public string License { get; init; } = "MIT";
 }
+
+public record PerfectRepairSyncPayload : IRequestData
+{
+    [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
+}
+
+internal static class PackTweaksRepairState
+{
+    // Enabled by default; synced live from client F12 toggle via /packtweaks/repair/set
+    public static volatile bool PerfectRepairEnabled = true;
+    private static Harmony? _harmony;
+
+    public static bool EnsurePatched(ISptLogger<PackTweaksMod> logger)
+    {
+        if (_harmony is not null) return true;
+        try
+        {
+            _harmony = new Harmony("com.mrmcclean.packtweaks.perfectrepair");
+            var target = typeof(RepairHelper).GetMethod(
+                nameof(RepairHelper.UpdateItemDurability),
+                BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (target is null)
+            {
+                logger.Error("[PackTweaks] Could not locate RepairHelper.UpdateItemDurability for Perfect Repair patch.");
+                return false;
+            }
+
+            var prefix = new HarmonyMethod(typeof(PackTweaksRepairState), nameof(UpdateItemDurability_Prefix));
+            var postfix = new HarmonyMethod(typeof(PackTweaksRepairState), nameof(UpdateItemDurability_Postfix));
+            _harmony.Patch(target, prefix: prefix, postfix: postfix);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            logger.Error($"[PackTweaks] Failed to patch RepairHelper.UpdateItemDurability: {ex.Message}");
+            return false;
+        }
+    }
+
+    private static double GetTemplateMaxDurability(TemplateItem? details, UpdRepairable? rep)
+    {
+        double tplMax = details?.Properties?.MaxDurability ?? details?.Properties?.Durability ?? 0d;
+        if (tplMax <= 0d) tplMax = rep?.MaxDurability ?? 100d;
+        return tplMax > 0d ? tplMax : 100d;
+    }
+
+    private static void UpdateItemDurability_Prefix(
+        Item itemToRepair,
+        TemplateItem itemToRepairDetails,
+        double amountToRepair,
+        ref bool applyMaxDurabilityDegradation,
+        out double __state)
+    {
+        __state = 0d;
+        if (!PerfectRepairEnabled) return;
+        var rep = itemToRepair?.Upd?.Repairable;
+        if (rep is null) return;
+
+        // Disable new max durability degradation completely
+        applyMaxDurabilityDegradation = false;
+
+        double tplMax = GetTemplateMaxDurability(itemToRepairDetails, rep);
+        double curDur = rep.Durability ?? 0d;
+        double curMax = rep.MaxDurability ?? tplMax;
+        double desired = Math.Min(tplMax, Math.Round(curDur + amountToRepair, 2));
+        if (desired >= tplMax - 0.15d) desired = tplMax;
+
+        // Raise MaxDurability past any existing red area up to TemplateDurability
+        double newMax = Math.Max(curMax, desired);
+        if (newMax >= tplMax - 0.15d) newMax = tplMax;
+        rep.MaxDurability = newMax;
+        __state = newMax;
+    }
+
+    private static void UpdateItemDurability_Postfix(
+        Item itemToRepair,
+        TemplateItem itemToRepairDetails,
+        double __state)
+    {
+        if (!PerfectRepairEnabled) return;
+        var rep = itemToRepair?.Upd?.Repairable;
+        if (rep is null) return;
+
+        double tplMax = GetTemplateMaxDurability(itemToRepairDetails, rep);
+        double targetMax = Math.Max(__state, rep.MaxDurability ?? 0d);
+        if (targetMax > tplMax) targetMax = tplMax;
+        if (targetMax >= tplMax - 0.15d) targetMax = tplMax;
+
+        rep.MaxDurability = targetMax;
+        double curDur = rep.Durability ?? 0d;
+        if (curDur >= targetMax - 0.15d)
+        {
+            rep.Durability = targetMax;
+        }
+    }
+}
+
+[Injectable]
+public class PackTweaksRepairRouter(JsonUtil jsonUtil, ISptLogger<PackTweaksMod> logger) : StaticRouter(jsonUtil, [
+    new RouteAction<EmptyRequestData>("/packtweaks/repair/get", (_, _, _, _, _) =>
+        ValueTask.FromResult(JsonSerializer.Serialize(new PerfectRepairSyncPayload { Enabled = PackTweaksRepairState.PerfectRepairEnabled }))),
+    new RouteAction<PerfectRepairSyncPayload>("/packtweaks/repair/set", (_, info, _, _, _) =>
+    {
+        if (info is not null)
+        {
+            PackTweaksRepairState.PerfectRepairEnabled = info.Enabled;
+            logger.Info($"[PackTweaks] Perfect 100% Repair set to {(info.Enabled ? "ENABLED" : "DISABLED")} via client toggle.");
+        }
+        return ValueTask.FromResult(JsonSerializer.Serialize(new PerfectRepairSyncPayload { Enabled = PackTweaksRepairState.PerfectRepairEnabled }));
+    })
+]);
 
 [Injectable(TypePriority = OnLoadOrder.PostLoad + 50)]
 public class PackTweaksMod(
@@ -519,13 +637,16 @@ public class PackTweaksMod(
             }
         }
 
+        // 14. Patch RepairHelper.UpdateItemDurability for toggleable Perfect 100% Repair (restores red max durability loss)
+        bool repairPatched = PackTweaksRepairState.EnsurePatched(logger);
+
         double skillRate = globalTable.Configuration?.SkillsSettings?.SkillProgressRate ?? 0d;
         double metE = globalTable.Configuration?.SkillsSettings?.Metabolism?.EnergyRecoveryRate ?? 0d;
         double metH = globalTable.Configuration?.SkillsSettings?.Metabolism?.HydrationRecoveryRate ?? 0d;
         double eDmg = globalTable.Configuration?.Health?.Effects?.Existence?.EnergyDamage ?? 0d;
         double hDmg = globalTable.Configuration?.Health?.Effects?.Existence?.HydrationDamage ?? 0d;
         logger.Info(
-            $"[PackTweaks v1.9.0] Scav Karma loss disabled ({clampedEntries} clamped across {clampedBots} bot types); " +
+            $"[PackTweaks v1.10.0] Scav Karma loss disabled ({clampedEntries} clamped across {clampedBots} bot types); " +
             $"Frostbite disabled ({clearedBuffs} buffs, {disabledKhorovod} Khorovod); " +
             $"FiR disabled ({clearedQuestFir} quest, {clearedAchPrestigeFir} ach/prestige, {clearedRepeatableFir} repeatable, {clearedHideoutFir} hideout); " +
             $"Flea Lv1 + No-FiR + No-TierLocks; Weight limits disabled ({weightVectorsUpdated} vectors); " +
@@ -533,7 +654,8 @@ public class PackTweaksMod(
             $"XP 3x (MatchEnd + {scaledQuestXp} quests + {scaledRepeatableXp} repeatable tiers); " +
             $"Energy/Hydration decay 1x vanilla ({eDmg:0.###}/{hDmg:0.###}); " +
             $"Hideout 3x faster ({spedUpHideoutTimers} timers); Insurance 1-2h ({tunedInsurers} traders); Raid timers +{RaidTimerBonusMinutes}m ({extendedMaps} maps); " +
-            $"All Outfits Unlocked ({unlockedSuiteIds.Count} suites, {freeTraderSuits} trader offers free, +{totalProfileSuitesAdded} unlocks across {profilesUpdated} profiles).");
+            $"All Outfits Unlocked ({unlockedSuiteIds.Count} suites, {freeTraderSuits} trader offers free, +{totalProfileSuitesAdded} unlocks across {profilesUpdated} profiles); " +
+            $"Perfect 100% Repair patched={repairPatched} (default=ON, live-synced via /packtweaks/repair/set).");
         return Task.CompletedTask;
     }
 }
